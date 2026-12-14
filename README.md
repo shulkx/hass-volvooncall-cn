@@ -88,6 +88,18 @@ HACS -> 集成 -> 右上角三个点 -> 自定义存储库
 | `binary_sensor.{vin}_front_right_tyre_pressure_warning` | 右前胎压警告 | |
 | `binary_sensor.{vin}_rear_left_tyre_pressure_warning` | 左后胎压警告 | |
 | `binary_sensor.{vin}_rear_right_tyre_pressure_warning` | 右后胎压警告 | |
+| `sensor.{vin}_days_to_service` | 距下次保养天数 | |
+| `sensor.{vin}_distance_to_service` | 距下次保养里程 | |
+| `sensor.{vin}_engine_hours_to_service` | 距下次保养发动机工时 | |
+| `sensor.{vin}_last_report_time` | 车辆上报时间 | 车辆最近一次把状态传到云端的时间，与 HA 轮询时间不同 |
+| `binary_sensor.{vin}_alarm` | 防盗警报 | 警报触发时为"不安全" |
+| `sensor.{vin}_subscription_end` | 车联网服务到期 | 属性含套餐与开通时间，每 12 小时读取一次 |
+| `sensor.{vin}_last_trip_distance` | 上次行程里程 | 取自行车日志，每 5 分钟读取一次 |
+| `sensor.{vin}_last_trip_fuel` | 上次行程油耗 | 单位升 |
+| `sensor.{vin}_last_trip_average_consumption` | 上次行程百公里油耗 | |
+| `sensor.{vin}_last_trip_duration` | 上次行程时长 | 单位分钟，合并过的行程只计行驶时间 |
+| `sensor.{vin}_last_trip_end_time` | 上次行程结束时间 | 属性含开始时间、出发地、目的地 |
+| `switch.{vin}_air_purifier` | 空气净化 | 启动车内空气净化，运行一个周期（约数分钟）；车辆不支持时不创建 |
 
 ## 测试车型
 

@@ -66,6 +66,7 @@ class FakeApi:
 
     def __init__(self):
         self.responses = good_responses()
+        self.calls = {}
         self.login = AsyncMock()
         self.update_token = AsyncMock()
         self.get_channel = AsyncMock()
@@ -82,7 +83,8 @@ class FakeApi:
         if name not in responses:
             raise AttributeError(name)
 
-        async def call(vin):
+        async def call(vin, *args, **kwargs):
+            self.calls[name] = self.calls.get(name, 0) + 1
             response = responses[name]
             if isinstance(response, BaseException):
                 raise response

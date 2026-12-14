@@ -27,6 +27,10 @@ async def async_setup_entry(
         if ent.get("isAaos"):
             switchs.append(VolvoTailgateSwitch(coordinator, idx, "tail_gate_switch"))
             switchs.append(VolvoSunroofSwitch(coordinator, idx, "sunroof_switch"))
+        # Left out only when the service said it has nothing for this car;
+        # a first read that merely failed still gets the switch.
+        if ent.get("pre_cleaning_supported") is not False:
+            switchs.append(VolvoPreCleaningSwitch(coordinator, idx, "pre_cleaning_switch"))
 
     async_add_entities(switchs)
 
@@ -105,3 +109,31 @@ class VolvoSunroofSwitch(VolvoSwitchEntity):
     async def async_turn_off(self) -> None:
         await self.coordinator.data[self.idx].sunroof_control_close()
         await self._update_status(False)
+
+
+class VolvoPreCleaningSwitch(VolvoSwitchEntity):
+    """Air purifier (空气净化). The car runs one cycle of a few minutes."""
+
+    def __init__(self, coordinator, idx, metaKey):
+        check_keys = ["pre_cleaning_running"]
+        super().__init__(coordinator, idx, metaKey, check_keys)
+
+    async def async_turn_on(self) -> None:
+        await self.coordinator.data[self.idx].pre_cleaning_start()
+        await self._update_status(True)
+
+    async def async_turn_off(self) -> None:
+        await self.coordinator.data[self.idx].pre_cleaning_stop()
+        await self._update_status(False)
+
+    @property
+    def extra_state_attributes(self):
+        data = self.coordinator.data[self.idx]
+        started_at = data.get("pre_cleaning_started_at")
+        ending_at = data.get("pre_cleaning_ending_at")
+        return {
+            "runtime_left_minutes": data.get("pre_cleaning_runtime_left"),
+            "started_at": started_at.isoformat() if started_at else None,
+            "ending_at": ending_at.isoformat() if ending_at else None,
+            "start_reason": data.get("pre_cleaning_start_reason"),
+        }

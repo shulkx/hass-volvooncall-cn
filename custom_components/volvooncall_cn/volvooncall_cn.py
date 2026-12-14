@@ -5,12 +5,13 @@ import asyncio
 from datetime import datetime as dt, timedelta, timezone
 from typing import Dict, Any, Optional
 import copy
+from aiohttp import ClientTimeout
 from .volvooncall_base import VehicleBaseAPI, gcj02towgs84
 from .proto.exterior_pb2_grpc import ExteriorServiceStub
 from .proto.exterior_pb2 import GetExteriorReq, GetExteriorResp, ExteriorStatus
-from .proto.exterior_pb2 import LockStatus, OpenStatus
+from .proto.exterior_pb2 import AlarmStatus, LockStatus, OpenStatus
 from .proto.health_pb2_grpc import HealthServiceStub
-from .proto.health_pb2 import GetHealthReq, GetHealthResp, HealthStatus
+from .proto.health_pb2 import GetHealthReq, GetHealthResp, HealthStatus, ServiceWarning
 from .proto.fuel_pb2_grpc import FuelServiceStub
 from .proto.fuel_pb2 import GetFuelReq, GetFuelResp
 from .proto.invocation_pb2_grpc import InvocationServiceStub
@@ -23,6 +24,7 @@ from .proto.invocation_pb2 import UnlockReq, UnlockType
 from .proto.invocation_pb2 import TailgateControlReq
 from .proto.invocation_pb2 import SunroofControlReq
 from .proto.invocation_pb2 import UpdateStatusReq
+from .proto.invocation_pb2 import PreCleaningReq
 from .proto.odometer_pb2_grpc import OdometerServiceStub
 from .proto.odometer_pb2 import GetOdometerReq, GetOdometerResp
 from .proto.availability_pb2_grpc import AvailabilityServiceStub
@@ -34,20 +36,113 @@ from .proto.engineremotestart_pb2 import GetEngineRemoteStartReq, GetEngineRemot
 from .proto.car_preferences_pb2_grpc import CarPreferencesStub
 from .proto.car_preferences_pb2 import GetPreferencesReq, GetPreferencesResp
 from .proto.car_preferences_pb2 import UpdatePreferencesReq, UpdatePreferencesResp, Preference
+from .proto.precleaning_pb2_grpc import PreCleaningServiceStub
+from .proto.precleaning_pb2 import GetPreCleaningReq, GetPreCleaningResp
+from .proto.precleaning_pb2 import PreCleaningRunningStatus, PreCleaningStartReason
+from .proto.voc_subscriptions_pb2_grpc import VocSubscriptionsStub
+from .proto.voc_subscriptions_pb2 import GetPremiumSubscriptionReq, GetPremiumSubscriptionResp
 
 
 _LOGGER = logging.getLogger(__name__)
 
 GRPC_DIGITALVOLVO_HOST = "cepmobtoken.prod.c3.volvocars.com.cn:443"
 GRPC_LBS_VOLVO_HOST = "cepmobtoken.lbs.prod.c3.volvocars.com.cn:443"
+# The app reads this base URL from its cloud config at runtime. That config
+# answers by source IP (outside China it names the KR or US region), so the
+# China host is fixed here.
+TRIP_JOURNAL_URL = "https://cepmobtoken.lbs.prod.c3.volvocars.com.cn/journallog-trip-api/vehicles/{vin}/trips"
 USER_AGENT = "vca-android/5.53.1 grpc-java-okhttp/1.68.0"
 MAX_RETRIES = 1
 TIMEOUT = datetime.timedelta(seconds=10)
 DOMAIN = "volvooncall_cn"
 
+# Sources that change slowly are fetched less often than the scan interval
+# (30 s by default). After a failure they are retried sooner.
+TRIP_REFRESH_INTERVAL = timedelta(minutes=5)
+SUBSCRIPTION_REFRESH_INTERVAL = timedelta(hours=12)
+SLOW_SOURCE_RETRY_INTERVAL = timedelta(minutes=5)
+
 
 def isWindowOpen(status) -> bool:
     return status == OpenStatus.OPEN_STATUS_OPEN or status == OpenStatus.OPEN_STATUS_AJAR
+
+
+# Exterior alarm state; unspecified maps to None (unknown).
+ALARM_TRIGGERED = {
+    AlarmStatus.ALARM_STATUS_IDLE: False,
+    AlarmStatus.ALARM_STATUS_TRIGGERED: True,
+}
+
+PRE_CLEANING_ACTIVE = (
+    PreCleaningRunningStatus.PRE_CLEANING_RUNNING_STATUS_ON,
+    PreCleaningRunningStatus.PRE_CLEANING_RUNNING_STATUS_PENDING,
+)
+
+PRE_CLEANING_START_REASONS = {
+    PreCleaningStartReason.PRE_CLEANING_START_REASON_REMOTE: "remote",
+    PreCleaningStartReason.PRE_CLEANING_START_REASON_MANUALLY_FROM_CAR: "car",
+}
+
+
+def timestamp_field(message, field: str) -> Optional[dt]:
+    """Return a TimeStamp field as an aware datetime, or None when it is unset."""
+    if not message.HasField(field):
+        return None
+    seconds = getattr(message, field).seconds
+    if seconds <= 0:
+        return None
+    return dt.fromtimestamp(seconds, tz=timezone.utc)
+
+
+def is_unsupported_error(err) -> bool:
+    """The service has no such resource for this car (grpc 12, "RNF")."""
+    code = getattr(err, "code", None)
+    return callable(code) and code() == grpc.StatusCode.UNIMPLEMENTED
+
+
+def format_trip_address(position) -> Optional[str]:
+    """Build one line such as 上海市普陀区某路 1号 from a trip journal position."""
+    if not position:
+        return None
+    street = position.get("streetAddress") or (
+        (position.get("streetName") or "") + (position.get("streetNumber") or ""))
+    parts = []
+    for part in (position.get("city"), position.get("region"), street):
+        if part and part not in parts:
+            parts.append(part)
+    return "".join(parts) or None
+
+
+def summarize_trip(trip) -> Optional[Dict[str, Any]]:
+    """Reduce one trip journal entry to the values the last-trip sensors show.
+
+    A trip the user merged in the app has several legs: distance, fuel and
+    driving time add up, the start comes from the first leg and the end from
+    the last.
+    """
+    legs = [leg for leg in (trip.get("tripDetails") or [])
+            if leg.get("startTime") and leg.get("endTime")]
+    if not legs:
+        return None
+    legs.sort(key=lambda leg: leg["startTime"])
+    first, last = legs[0], legs[-1]
+
+    distance_km = sum(leg.get("distance") or 0 for leg in legs) / 1000
+    fuel_l = sum(leg.get("fuelConsumption") or 0 for leg in legs)
+    driving_s = sum(max(leg["endTime"] - leg["startTime"], 0) for leg in legs) / 1000
+
+    return {
+        "last_trip_id": trip.get("id"),
+        "last_trip_distance": round(distance_km, 1),
+        "last_trip_fuel": round(fuel_l, 2),
+        "last_trip_average_consumption": (
+            round(fuel_l / distance_km * 100, 1) if distance_km > 0 else None),
+        "last_trip_duration": round(driving_s / 60),
+        "last_trip_start_time": dt.fromtimestamp(first["startTime"] / 1000, tz=timezone.utc),
+        "last_trip_end_time": dt.fromtimestamp(last["endTime"] / 1000, tz=timezone.utc),
+        "last_trip_start_address": format_trip_address(first.get("startPosition")),
+        "last_trip_end_address": format_trip_address(last.get("endPosition")),
+    }
 
 
 # Sources that count toward connection_status. engine_status (AAOS only) is
@@ -314,6 +409,56 @@ class VehicleAPI(VehicleBaseAPI):
             break
         return res
 
+    async def get_pre_cleaning(self, vin) -> GetPreCleaningResp:
+        stub = PreCleaningServiceStub(self.channel)
+        req = GetPreCleaningReq(vin=vin)
+        metadata: list = [("vin", vin)]
+        res = first_message(
+            stub.GetPreCleaning(req, metadata=metadata, timeout=TIMEOUT.seconds), "GetPreCleaning")
+        _LOGGER.debug(res)
+        return res
+
+    async def pre_cleaning_control(self, vin: str, start: bool):
+        stub = InvocationServiceStub(self.channel)
+        req = PreCleaningReq(head=invocationHead(vin=vin), start=start)
+        metadata: list = [("vin", vin)]
+        for res in stub.PreCleaning(req, metadata=metadata, timeout=TIMEOUT.seconds):
+            _LOGGER.debug(res)
+            self.raise_invocation_fail(res.data.status)
+            break
+        return
+
+    async def get_premium_subscription(self, vin) -> GetPremiumSubscriptionResp:
+        stub = VocSubscriptionsStub(self.channel)
+        req = GetPremiumSubscriptionReq(vin=vin)
+        metadata: list = [("vin", vin)]
+        res = stub.GetPremiumSubscription(req, metadata=metadata, timeout=TIMEOUT.seconds)
+        _LOGGER.debug(res)
+        return res
+
+    async def get_trips(self, vin, quantity: int = 1) -> list:
+        """Read the newest trips from the trip journal (行车日志), newest first."""
+        token = self._vocapi_access_token.strip()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json; charset=utf-8",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "vca-android",
+        }
+        params = {"quantity": str(quantity), "tripsWithoutLocations": "INCLUDE"}
+        async with self._session.get(
+                TRIP_JOURNAL_URL.format(vin=vin),
+                headers=headers,
+                params=params,
+                timeout=ClientTimeout(total=TIMEOUT.seconds),
+        ) as response:
+            response.raise_for_status()
+            body = await response.json(content_type=None)
+        trips = body.get("trips") if isinstance(body, dict) else None
+        if trips is None:
+            raise VolvoEmptyResponseError("trip journal: response has no trips")
+        return trips
+
 
 class Vehicle(object):
     def __init__(self, vin, api, isAaos):
@@ -375,6 +520,43 @@ class Vehicle(object):
         self.rear_right_tyre_pressure_warning = False
         self.nickname = ""
 
+        # Service countdown, as the car reports it. None until read.
+        self.days_to_service = None
+        self.distance_to_service = None
+        self.engine_hours_to_service = None
+        # None until the car reports an alarm state.
+        self.alarm_triggered = None
+
+        # Air purifier (PreCleaning). Supported stays None until the service
+        # answers, and turns False if it has nothing for this car.
+        self.pre_cleaning_supported = None
+        self.pre_cleaning_running = False
+        self.pre_cleaning_runtime_left = None
+        self.pre_cleaning_started_at = None
+        self.pre_cleaning_ending_at = None
+        self.pre_cleaning_start_reason = None
+
+        # Connected-service subscription
+        self.subscription_type = None
+        self.subscription_start = None
+        self.subscription_end = None
+
+        # Last trip from the trip journal
+        self.last_trip_id = None
+        self.last_trip_distance = None
+        self.last_trip_fuel = None
+        self.last_trip_average_consumption = None
+        self.last_trip_duration = None
+        self.last_trip_start_time = None
+        self.last_trip_end_time = None
+        self.last_trip_start_address = None
+        self.last_trip_end_address = None
+
+        # When each status source says the car reported it
+        self._report_times: Dict[str, dt] = {}
+        # Earliest next fetch for the slow sources (trips, subscription)
+        self._next_fetch: Dict[str, dt] = {}
+
         # Caching infrastructure for resilience
         self._cache: Dict[str, Any] = {}  # Stores last known good values
         self._cache_timestamp: Dict[str, dt] = {}  # Timestamps for each data source
@@ -389,6 +571,9 @@ class Vehicle(object):
             "availability": True,
             "engine_status": True,
             "preference": True,
+            "pre_cleaning": True,
+            "subscription": True,
+            "trips": True,
         }
 
 
@@ -445,6 +630,20 @@ class Vehicle(object):
         """Return last successful update time for diagnostic sensor."""
         return self._last_successful_update
 
+    @property
+    def last_report_time(self) -> Optional[dt]:
+        """When the car last sent its status to the cloud, as opposed to when HA polled."""
+        return max(self._report_times.values(), default=None)
+
+    def _note_report_time(self, source: str, message, field: str):
+        report_time = timestamp_field(message, field)
+        if report_time is not None:
+            self._report_times[source] = report_time
+
+    def _fetch_due(self, source: str, now: dt) -> bool:
+        next_fetch = self._next_fetch.get(source)
+        return next_fetch is None or now >= next_fetch
+
     async def _parse_exterior(self):
         try:
             exterior_resp: GetExteriorResp = await self._api.get_exterior(self.vin)
@@ -466,7 +665,9 @@ class Vehicle(object):
                 "tail_gate_open": isWindowOpen(exterior_status.tailgate),
                 "hood_open": isWindowOpen(exterior_status.hood),
                 "tank_lid_open": isWindowOpen(exterior_status.tank_lid),
+                "alarm_triggered": ALARM_TRIGGERED.get(exterior_status.alarm),
             }
+            self._note_report_time("exterior", exterior_status, "timestamp")
             
             # Handle window sensors
             window_sensors = ["front_left_window", "front_right_window", "rear_left_window", "rear_right_window"]
@@ -506,9 +707,17 @@ class Vehicle(object):
         try:
             health_resp: GetHealthResp = await self._api.get_health(self.vin)
             health_status: HealthStatus = require_field(health_resp, "data", "GetHealth")
+            if health_status.service_warning == ServiceWarning.SERVICE_WARNING_UNSPECIFIED:
+                # A real report always carries the service warning (1 when
+                # there is none); without it the countdown would read as 0,
+                # "service due now".
+                raise VolvoEmptyResponseError("GetHealth: service warning unspecified")
 
             # Build data dict
             data = {
+                "days_to_service": health_status.days_to_service,
+                "distance_to_service": health_status.distance_to_service_km,
+                "engine_hours_to_service": health_status.engine_hours_to_service,
                 "service_warning_msg": health_status.service_warning,
                 "service_warning": health_status.service_warning > 1,
                 "brake_fluid_level_warning": health_status.brake_fluid_level_warning > 1,
@@ -520,7 +729,8 @@ class Vehicle(object):
                 "rear_left_tyre_pressure_warning": health_status.rear_left_tyre_pressure_warning > 1,
                 "rear_right_tyre_pressure_warning": health_status.rear_right_tyre_pressure_warning > 1,
             }
-            
+            self._note_report_time("health", health_status, "timestamp")
+
             # Set attributes
             for key, value in data.items():
                 setattr(self, key, value)
@@ -547,7 +757,8 @@ class Vehicle(object):
                 "distance_to_empty": fuel_data.distanceToEmptyKm,
                 "fuel_average_consumption_liters_per_100_km": fuel_data.TMFuelAvgConsum,
             }
-            
+            self._note_report_time("fuel", fuel_data, "updateTime")
+
             # Set attributes
             for key, value in data.items():
                 setattr(self, key, value)
@@ -574,7 +785,8 @@ class Vehicle(object):
             data = {
                 "odo_meter": odometer_data.odometerMeters / 1000,
             }
-            
+            self._note_report_time("odometer", odometer_data, "updateTime")
+
             # Set attributes
             for key, value in data.items():
                 setattr(self, key, value)
@@ -705,6 +917,99 @@ class Vehicle(object):
             if not self._restore_from_cache("preference"):
                 _LOGGER.warning(f"No cache available for preference data on VIN {self.vin}")
             return
+
+    async def _parse_pre_cleaning(self):
+        if self.pre_cleaning_supported is False:
+            return
+        try:
+            pre_cleaning_resp: GetPreCleaningResp = await self._api.get_pre_cleaning(self.vin)
+            data = {
+                "pre_cleaning_supported": True,
+                "pre_cleaning_running": False,
+                "pre_cleaning_runtime_left": None,
+                "pre_cleaning_started_at": None,
+                "pre_cleaning_ending_at": None,
+                "pre_cleaning_start_reason": None,
+            }
+            # A car that has never run the purifier answers with no data.
+            if pre_cleaning_resp.HasField("data"):
+                status = pre_cleaning_resp.data
+                ending_at = timestamp_field(status, "ending_at")
+                # The service can still report ON for a few seconds after a
+                # stop, and an ON whose end time has passed is a cycle that is
+                # over.
+                running = (status.running_status in PRE_CLEANING_ACTIVE
+                           and (ending_at is None or ending_at > dt.now(timezone.utc)))
+                data.update({
+                    "pre_cleaning_running": running,
+                    "pre_cleaning_runtime_left": status.runtime_left_minutes if running else 0,
+                    "pre_cleaning_started_at": timestamp_field(status, "started_at"),
+                    "pre_cleaning_ending_at": ending_at,
+                    "pre_cleaning_start_reason": PRE_CLEANING_START_REASONS.get(status.start_reason),
+                })
+
+            for key, value in data.items():
+                setattr(self, key, value)
+            self._save_to_cache("pre_cleaning", data)
+
+        except Exception as err:
+            if is_unsupported_error(err):
+                _LOGGER.info("VIN %s: no air purifier data (%s), not polling it again", self.vin, err)
+                self.pre_cleaning_supported = False
+                return
+            _LOGGER.error(f"Failed to parse pre-cleaning for VIN {self.vin}: {err}")
+            self._data_source_status["pre_cleaning"] = False
+            self._restore_from_cache("pre_cleaning")
+            # A cycle whose end time has passed is over, read or not.
+            ending_at = self.pre_cleaning_ending_at
+            if self.pre_cleaning_running and ending_at and ending_at <= dt.now(timezone.utc):
+                self.pre_cleaning_running = False
+                self.pre_cleaning_runtime_left = 0
+
+    async def _parse_subscription(self):
+        now = dt.now(timezone.utc)
+        if not self._fetch_due("subscription", now):
+            return
+        try:
+            subscription_resp = await self._api.get_premium_subscription(self.vin)
+            subscription = require_field(subscription_resp, "subscription", "GetPremiumSubscription")
+            end = timestamp_field(subscription, "end")
+            if end is None:
+                raise VolvoEmptyResponseError("GetPremiumSubscription: no end date")
+            data = {
+                "subscription_type": subscription.type or None,
+                "subscription_start": timestamp_field(subscription, "start"),
+                "subscription_end": end,
+            }
+            for key, value in data.items():
+                setattr(self, key, value)
+            self._save_to_cache("subscription", data)
+            self._next_fetch["subscription"] = now + SUBSCRIPTION_REFRESH_INTERVAL
+        except Exception as err:
+            _LOGGER.warning(f"Failed to read the subscription for VIN {self.vin}: {err}")
+            self._data_source_status["subscription"] = False
+            self._next_fetch["subscription"] = now + SLOW_SOURCE_RETRY_INTERVAL
+
+    async def _parse_trips(self):
+        now = dt.now(timezone.utc)
+        if not self._fetch_due("trips", now):
+            return
+        try:
+            trips = await self._api.get_trips(self.vin, quantity=1)
+            data = summarize_trip(trips[0]) if trips else None
+            if data is not None:
+                for key, value in data.items():
+                    setattr(self, key, value)
+                self._save_to_cache("trips", data)
+            else:
+                # No trips on record is an answer, not a failure.
+                self._data_source_status["trips"] = True
+            self._next_fetch["trips"] = now + TRIP_REFRESH_INTERVAL
+        except Exception as err:
+            _LOGGER.warning(f"Failed to read the trip journal for VIN {self.vin}: {err}")
+            self._data_source_status["trips"] = False
+            self._next_fetch["trips"] = now + SLOW_SOURCE_RETRY_INTERVAL
+
     async def update(self):
         if not self.series_name:
             vehicles = await self._api.get_vehicles()
@@ -719,7 +1024,9 @@ class Vehicle(object):
             funcs = [self._parse_exterior, self._parse_odometer,
                      self._parse_fuel, self._parse_availability,
                      self._parse_location, self._parse_engine_status,
-                     self._parse_health, self._parse_car_preference]
+                     self._parse_health, self._parse_car_preference,
+                     self._parse_pre_cleaning, self._parse_subscription,
+                     self._parse_trips]
             for runf in funcs:
                 task = tg.create_task(runf())
                 tasks.append(task)
@@ -766,6 +1073,12 @@ class Vehicle(object):
 
     async def engine_stop(self):
         await self._api.engine_control(self.vin, False, 0)
+
+    async def pre_cleaning_start(self):
+        await self._api.pre_cleaning_control(self.vin, True)
+
+    async def pre_cleaning_stop(self):
+        await self._api.pre_cleaning_control(self.vin, False)
 
     def get(self, key):
         if not hasattr(self, key):

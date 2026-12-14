@@ -484,7 +484,115 @@ metaMap = {
         "entity_id": "connection_status",
         "entity_category": EntityCategory.DIAGNOSTIC,
     },
+    # "attributes" maps a state attribute name to the Vehicle field it shows.
+    "days_to_service": {
+        "name": "Days to service",
+        "device_class": "duration",
+        "icon": "mdi:calendar-clock",
+        "unit": "d",
+        "entity_id": "days_to_service",
+        "state_class": "measurement",
+    },
+    "distance_to_service": {
+        "name": "Distance to service",
+        "device_class": "distance",
+        "icon": "mdi:car-wrench",
+        "unit": "km",
+        "entity_id": "distance_to_service",
+        "state_class": "measurement",
+    },
+    "engine_hours_to_service": {
+        "name": "Engine hours to service",
+        "device_class": "duration",
+        "icon": "mdi:engine-outline",
+        "unit": "h",
+        "entity_id": "engine_hours_to_service",
+        "state_class": "measurement",
+    },
+    "last_report_time": {
+        "name": "Last report time",
+        "device_class": "timestamp",
+        "icon": "mdi:cloud-upload-outline",
+        "unit": None,
+        "entity_id": "last_report_time",
+        "entity_category": EntityCategory.DIAGNOSTIC,
+    },
+    "subscription_end": {
+        "name": "Connected service expiry",
+        "device_class": "timestamp",
+        "icon": "mdi:card-account-details-outline",
+        "unit": None,
+        "entity_id": "subscription_end",
+        "entity_category": EntityCategory.DIAGNOSTIC,
+        "attributes": {
+            "type": "subscription_type",
+            "start": "subscription_start",
+        },
+    },
+    "last_trip_distance": {
+        "name": "Last trip distance",
+        "device_class": "distance",
+        "icon": "mdi:map-marker-path",
+        "unit": "km",
+        "entity_id": "last_trip_distance",
+    },
+    "last_trip_fuel": {
+        "name": "Last trip fuel",
+        "device_class": "volume",
+        "icon": "mdi:gas-station",
+        "unit": "L",
+        "entity_id": "last_trip_fuel",
+    },
+    "last_trip_average_consumption": {
+        "name": "Last trip average consumption",
+        "device_class": None,
+        "icon": "mdi:gas-station-outline",
+        "unit": "L/100km",
+        "entity_id": "last_trip_average_consumption",
+    },
+    "last_trip_duration": {
+        "name": "Last trip duration",
+        "device_class": "duration",
+        "icon": "mdi:timer-outline",
+        "unit": "min",
+        "entity_id": "last_trip_duration",
+    },
+    "last_trip_end_time": {
+        "name": "Last trip end",
+        "device_class": "timestamp",
+        "icon": "mdi:flag-checkered",
+        "unit": None,
+        "entity_id": "last_trip_end_time",
+        "attributes": {
+            "start_time": "last_trip_start_time",
+            "start_address": "last_trip_start_address",
+            "end_address": "last_trip_end_address",
+        },
+    },
+    "alarm_triggered": {
+        "name": "Alarm",
+        "device_class": "safety",
+        "icon": "mdi:alarm-light",
+        "unit": None,
+        "entity_id": "alarm",
+    },
+    "pre_cleaning_switch": {
+        "name": "Air purifier",
+        "device_class": None,
+        "icon": "mdi:air-purifier",
+        "unit": "",
+        "entity_id": "air_purifier",
+    },
 }
+
+
+def vehicle_attributes(vehicle, metaMapKey):
+    """State attributes a metaMap entry lists, with datetimes as ISO strings."""
+    attributes = {}
+    for name, field in metaMap[metaMapKey].get("attributes", {}).items():
+        value = vehicle.get(field)
+        attributes[name] = value.isoformat() if isinstance(value, datetime) else value
+    return attributes
 
 
 class VolvoEntity(CoordinatorEntity):

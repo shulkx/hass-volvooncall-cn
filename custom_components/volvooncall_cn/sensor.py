@@ -9,7 +9,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.const import Platform
 
-from . import VolvoCoordinator, VolvoEntity, metaMap
+from . import VolvoCoordinator, VolvoEntity, metaMap, vehicle_attributes
 from .volvooncall_cn import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +31,11 @@ async def async_setup_entry(
         entities.append(VolvoSensor(coordinator, idx, "fuel_average_consumption_liters_per_100_km"))
         entities.append(VolvoSensor(coordinator, idx, "service_warning_msg"))
         entities.append(VolvoConnectionStatusSensor(coordinator, idx, "connection_status"))
+        for key in ("days_to_service", "distance_to_service", "engine_hours_to_service",
+                    "last_report_time", "subscription_end",
+                    "last_trip_distance", "last_trip_fuel", "last_trip_average_consumption",
+                    "last_trip_duration", "last_trip_end_time"):
+            entities.append(VolvoSensor(coordinator, idx, key))
         # entities.append(VolvoSensor(coordinator, idx, "fuel_amount_level"))
 
     async_add_entities(entities)
@@ -61,6 +66,9 @@ class VolvoSensor(VolvoEntity, SensorEntity):
         # Set entity_category if defined in metaMap
         if "entity_category" in metaMap[self.metaMapKey]:
             self._attr_entity_category = metaMap[self.metaMapKey]["entity_category"]
+        if "attributes" in metaMap[self.metaMapKey]:
+            self._attr_extra_state_attributes = vehicle_attributes(
+                self.coordinator.data[self.idx], self.metaMapKey)
         self.async_write_ha_state()
 
 

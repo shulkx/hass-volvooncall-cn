@@ -95,6 +95,9 @@
             },
             "rear_right_tyre_pressure_warning": {
                 "name": "{nickname} Rear Right Tyre Pressure Warning"
+            },
+            "alarm_triggered": {
+                "name": "{nickname} Alarm"
             }
         },
         "switch": {
@@ -114,6 +117,27 @@
             },
             "sunroof_switch": {
                 "name": "{nickname} Sunroof control"
+            },
+            "pre_cleaning_switch": {
+                "name": "{nickname} Air purifier",
+                "state_attributes": {
+                    "runtime_left_minutes": {
+                        "name": "Minutes left"
+                    },
+                    "started_at": {
+                        "name": "Started at"
+                    },
+                    "ending_at": {
+                        "name": "Ends at"
+                    },
+                    "start_reason": {
+                        "name": "Started from",
+                        "state": {
+                            "remote": "Remote",
+                            "car": "Car"
+                        }
+                    }
+                }
             }
         },
         "button": {
@@ -181,6 +205,55 @@
                     },
                     "cache_info": {
                         "name": "Cache Info"
+                    }
+                }
+            },
+            "days_to_service": {
+                "name": "{nickname} Days to service"
+            },
+            "distance_to_service": {
+                "name": "{nickname} Distance to service"
+            },
+            "engine_hours_to_service": {
+                "name": "{nickname} Engine hours to service"
+            },
+            "last_report_time": {
+                "name": "{nickname} Last report time"
+            },
+            "subscription_end": {
+                "name": "{nickname} Connected service expiry",
+                "state_attributes": {
+                    "type": {
+                        "name": "Plan"
+                    },
+                    "start": {
+                        "name": "Start"
+                    }
+                }
+            },
+            "last_trip_distance": {
+                "name": "{nickname} Last trip distance"
+            },
+            "last_trip_fuel": {
+                "name": "{nickname} Last trip fuel"
+            },
+            "last_trip_average_consumption": {
+                "name": "{nickname} Last trip average consumption"
+            },
+            "last_trip_duration": {
+                "name": "{nickname} Last trip duration"
+            },
+            "last_trip_end_time": {
+                "name": "{nickname} Last trip end",
+                "state_attributes": {
+                    "start_time": {
+                        "name": "Start time"
+                    },
+                    "start_address": {
+                        "name": "From"
+                    },
+                    "end_address": {
+                        "name": "To"
                     }
                 }
             }

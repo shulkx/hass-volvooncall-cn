@@ -31,12 +31,18 @@ message ExteriorStatus {
     OpenStatus tailgate = 12; //后尾箱状态
     OpenStatus tank_lid = 13; //油箱盖状态
     OpenStatus sunroof = 14; //天窗状态
-    int32 unknow1 = 15;
+    AlarmStatus alarm = 15; //防盗警报状态
 }
 
 message GetExteriorResp {
   string vin = 1;
   ExteriorStatus data = 3;
+}
+
+enum AlarmStatus {
+    ALARM_STATUS_UNSPECIFIED = 0;
+    ALARM_STATUS_IDLE = 1;
+    ALARM_STATUS_TRIGGERED = 2;
 }
 
 enum LockStatus {

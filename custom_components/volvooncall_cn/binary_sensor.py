@@ -42,6 +42,7 @@ async def async_setup_entry(
         entities.append(VolvoSensor(coordinator, idx, "front_right_tyre_pressure_warning"))
         entities.append(VolvoSensor(coordinator, idx, "rear_left_tyre_pressure_warning"))
         entities.append(VolvoSensor(coordinator, idx, "rear_right_tyre_pressure_warning"))
+        entities.append(VolvoSensor(coordinator, idx, "alarm_triggered"))
 
     async_add_entities(entities)
 

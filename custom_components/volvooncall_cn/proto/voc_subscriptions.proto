@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+// 车联网服务（Volvo On Call）订阅，字段取自官方 App。
+package voc_subscriptions;
+
+service VocSubscriptions {
+  rpc GetPremiumSubscription(GetPremiumSubscriptionReq) returns(GetPremiumSubscriptionResp) {}
+}
+
+message GetPremiumSubscriptionReq {
+  string vin = 1;
+}
+
+message TimeStamp {
+  int64 seconds = 1;
+  int32 nanos = 2;
+}
+
+message PremiumSubscription {
+  string vin = 1;
+  string type = 2; // 例如 PREMIUM_2013
+  TimeStamp start = 3;
+  TimeStamp end = 4;
+}
+
+message GetPremiumSubscriptionResp {
+  PremiumSubscription subscription = 1;
+}

@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+// 空气净化（PreCleaning）状态，字段取自官方 App。
+// 车辆从未运行过空气净化时，响应只有 vin，没有 data。
+package services.vehiclestates.precleaning;
+
+service PreCleaningService {
+  rpc GetPreCleaning(GetPreCleaningReq) returns(stream GetPreCleaningResp) {}
+}
+
+message GetPreCleaningReq {
+  string id = 1;
+  string vin = 2;
+}
+
+message TimeStamp {
+  int64 seconds = 1;
+  int32 nanos = 2;
+}
+
+enum PreCleaningRunningStatus {
+  PRE_CLEANING_RUNNING_STATUS_UNSPECIFIED = 0;
+  PRE_CLEANING_RUNNING_STATUS_ON = 1;
+  PRE_CLEANING_RUNNING_STATUS_OFF = 2;
+  PRE_CLEANING_RUNNING_STATUS_PENDING = 3;
+}
+
+enum PreCleaningStartReason {
+  PRE_CLEANING_START_REASON_UNSPECIFIED = 0;
+  PRE_CLEANING_START_REASON_REMOTE = 1;
+  PRE_CLEANING_START_REASON_MANUALLY_FROM_CAR = 2;
+}
+
+enum PreCleaningError {
+  PRE_CLEANING_ERROR_UNSPECIFIED = 0;
+  PRE_CLEANING_ERROR_GENERIC_ERROR = 1;
+  PRE_CLEANING_ERROR_INTERRUPTED = 2;
+}
+
+message PreCleaningStatus {
+  TimeStamp timestamp = 1;
+  TimeStamp last_cycle_completed = 2;
+  TimeStamp measurement_date = 3;
+  TimeStamp started_at = 4;
+  TimeStamp ending_at = 5;
+  PreCleaningRunningStatus running_status = 6;
+  PreCleaningStartReason start_reason = 7;
+  bool last_cycle_valid = 8;
+  int32 measured_air_quality_index = 9;
+  int32 measured_particulate_matter_25 = 10;
+  int32 runtime_left_minutes = 11;
+  PreCleaningError error = 13;
+}
+
+message GetPreCleaningResp {
+  string id = 1;
+  string vin = 2;
+  PreCleaningStatus data = 3;
+}
