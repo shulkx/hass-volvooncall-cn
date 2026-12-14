@@ -1,7 +1,7 @@
 import logging
 
 from homeassistant import config_entries
-from homeassistant.const import *
+from homeassistant.const import CONF_PASSWORD, CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import voluptuous as vol
