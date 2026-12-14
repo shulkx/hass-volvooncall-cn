@@ -5,6 +5,7 @@ live service: exterior field 15 is the alarm, a car that never ran the air
 purifier answers GetPreCleaning with no data, and the trip journal returns
 distance in metres, fuel in litres and times in epoch milliseconds.
 """
+import importlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,17 +16,7 @@ import pytest
 from homeassistant.core import valid_entity_id
 from homeassistant.helpers.entity import EntityCategory
 
-from custom_components.volvooncall_cn import (
-    binary_sensor,
-    button,
-    device_tracker,
-    lock,
-    metaMap,
-    number,
-    sensor,
-    switch,
-    vehicle_attributes,
-)
+from custom_components.volvooncall_cn import metaMap, sensor, switch, vehicle_attributes
 from custom_components.volvooncall_cn.sensor import VolvoSensor
 from custom_components.volvooncall_cn.volvooncall_cn import (
     DOMAIN,
@@ -545,9 +536,13 @@ async def test_no_pre_cleaning_switch_when_unsupported():
 
 
 @pytest.mark.parametrize(
-    "platform", [binary_sensor, button, device_tracker, lock, number, sensor, switch])
-async def test_entity_ids_are_lower_case(platform):
+    "name", ["binary_sensor", "button", "device_tracker", "lock", "number", "sensor", "switch"])
+async def test_entity_ids_are_lower_case(name):
     # Home Assistant stops accepting the upper-case VIN in entity IDs in 2027.2.
+    if name == "number":
+        # number.py imports propcache, which the old Home Assistant on Python 3.11 lacks.
+        pytest.importorskip("propcache")
+    platform = importlib.import_module(f"custom_components.volvooncall_cn.{name}")
     vehicle = Vehicle("LVYTEST0000000001", full_api(), isAaos=True)
     await vehicle.update()
 
