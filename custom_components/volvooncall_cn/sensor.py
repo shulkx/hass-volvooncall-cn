@@ -54,21 +54,29 @@ class VolvoSensor(VolvoEntity, SensorEntity):
     def __init__(self, coordinator, idx, metaMapKey):
         """Pass coordinator to CoordinatorEntity."""
         super().__init__(coordinator, idx, metaMapKey, Platform.SENSOR)
+        meta = metaMap[metaMapKey]
+        # Set before the entity is added: the registry records the category
+        # then, and the first state already carries unit and state class.
+        self._attr_native_unit_of_measurement = meta.get("unit")
+        if "state_class" in meta:
+            self._attr_state_class = meta["state_class"]
+        if "entity_category" in meta:
+            self._attr_entity_category = meta["entity_category"]
+        # The coordinator has polled once before platforms are set up, so the
+        # sensor shows that poll instead of unknown until the next one.
+        self._read_vehicle()
+
+    def _read_vehicle(self) -> None:
+        """Copy the vehicle's current value and attributes."""
+        vehicle = self.coordinator.data[self.idx]
+        self._attr_native_value = vehicle.get(self.metaMapKey)
+        if "attributes" in metaMap[self.metaMapKey]:
+            self._attr_extra_state_attributes = vehicle_attributes(vehicle, self.metaMapKey)
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        self._attr_native_value = self.coordinator.data[self.idx].get(self.metaMapKey)
-        self._attr_native_unit_of_measurement = metaMap[self.metaMapKey]["unit"]
-        # Set state_class if defined in metaMap
-        if "state_class" in metaMap[self.metaMapKey]:
-            self._attr_state_class = metaMap[self.metaMapKey]["state_class"]
-        # Set entity_category if defined in metaMap
-        if "entity_category" in metaMap[self.metaMapKey]:
-            self._attr_entity_category = metaMap[self.metaMapKey]["entity_category"]
-        if "attributes" in metaMap[self.metaMapKey]:
-            self._attr_extra_state_attributes = vehicle_attributes(
-                self.coordinator.data[self.idx], self.metaMapKey)
+        self._read_vehicle()
         self.async_write_ha_state()
 
 
@@ -80,10 +88,10 @@ class VolvoConnectionStatusSensor(VolvoEntity, SensorEntity):
         super().__init__(coordinator, idx, metaMapKey, Platform.SENSOR)
         # Set entity_category to diagnostic
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        self._read_vehicle()
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _read_vehicle(self) -> None:
+        """Copy the connection status and its details."""
         vehicle = self.coordinator.data[self.idx]
         self._attr_native_value = vehicle.connection_status
         # Add last_update_time as an attribute
@@ -92,4 +100,9 @@ class VolvoConnectionStatusSensor(VolvoEntity, SensorEntity):
             "consecutive_failures": vehicle._consecutive_failures,
             "cache_info": vehicle.get_cache_info(),
         }
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._read_vehicle()
         self.async_write_ha_state()

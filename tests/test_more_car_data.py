@@ -12,9 +12,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import grpc
 import pytest
+from homeassistant.core import valid_entity_id
+from homeassistant.helpers.entity import EntityCategory
 
-from custom_components.volvooncall_cn import metaMap, vehicle_attributes
-from custom_components.volvooncall_cn import switch as switch_platform
+from custom_components.volvooncall_cn import (
+    binary_sensor,
+    button,
+    device_tracker,
+    lock,
+    metaMap,
+    number,
+    sensor,
+    switch,
+    vehicle_attributes,
+)
+from custom_components.volvooncall_cn.sensor import VolvoSensor
 from custom_components.volvooncall_cn.volvooncall_cn import (
     DOMAIN,
     TRIP_REFRESH_INTERVAL,
@@ -487,7 +499,8 @@ async def test_pre_cleaning_command_reports_offline_car():
 # Entities
 # =============================================================================
 
-async def setup_switches(vehicle):
+async def setup_platform(platform, vehicle):
+    """Create a platform's entities the way Home Assistant does, after the first poll."""
     coordinator = MagicMock()
     coordinator.data = [vehicle]
     hass = MagicMock()
@@ -495,7 +508,12 @@ async def setup_switches(vehicle):
     entry = MagicMock()
     entry.entry_id = "entry"
     added = []
-    await switch_platform.async_setup_entry(hass, entry, added.extend)
+    await platform.async_setup_entry(hass, entry, added.extend)
+    return added
+
+
+async def setup_switches(vehicle):
+    added = await setup_platform(switch, vehicle)
     return [s for s in added if s.metaMapKey == "pre_cleaning_switch"]
 
 
@@ -509,7 +527,7 @@ async def test_pre_cleaning_switch():
     switches = await setup_switches(vehicle)
 
     assert len(switches) == 1
-    assert switches[0].entity_id == f"switch.{VIN}_air_purifier"
+    assert switches[0].entity_id == f"switch.{VIN.lower()}_air_purifier"
     assert switches[0].is_on is True
     attributes = switches[0].extra_state_attributes
     assert attributes["runtime_left_minutes"] == 5
@@ -524,6 +542,65 @@ async def test_no_pre_cleaning_switch_when_unsupported():
     await vehicle.update()
 
     assert await setup_switches(vehicle) == []
+
+
+@pytest.mark.parametrize(
+    "platform", [binary_sensor, button, device_tracker, lock, number, sensor, switch])
+async def test_entity_ids_are_lower_case(platform):
+    # Home Assistant stops accepting the upper-case VIN in entity IDs in 2027.2.
+    vehicle = Vehicle("LVYTEST0000000001", full_api(), isAaos=True)
+    await vehicle.update()
+
+    entities = await setup_platform(platform, vehicle)
+
+    assert entities
+    for entity in entities:
+        assert valid_entity_id(entity.entity_id), entity.entity_id
+        assert entity.entity_id.startswith(f"{entity.entity_id.split('.')[0]}.lvytest0000000001_")
+
+
+async def test_sensors_show_the_first_poll():
+    # After a restart the coordinator has polled once before the sensors are
+    # created; they must show that poll, not unknown until the next one.
+    vehicle = Vehicle(VIN, full_api(), isAaos=False)
+    await vehicle.update()
+
+    sensors = {s.metaMapKey: s for s in await setup_platform(sensor, vehicle)}
+
+    for key, entity in sensors.items():
+        if isinstance(entity, VolvoSensor):
+            assert entity.native_value == vehicle.get(key), key
+            assert entity.native_unit_of_measurement == metaMap[key].get("unit"), key
+            assert entity.state_class == metaMap[key].get("state_class"), key
+    assert sensors["days_to_service"].native_value == 90
+    assert sensors["subscription_end"].extra_state_attributes["type"] == "PREMIUM_2013"
+    assert sensors["connection_status"].native_value == vehicle.connection_status
+    assert sensors["connection_status"].extra_state_attributes["consecutive_failures"] == 0
+
+
+@pytest.mark.parametrize("key", ["connection_status", "last_report_time", "subscription_end"])
+async def test_diagnostic_sensors_are_registered_as_diagnostic(key):
+    # The registry takes the category when the entity is added, before any update.
+    vehicle = Vehicle(VIN, full_api(), isAaos=False)
+    await vehicle.update()
+
+    sensors = {s.metaMapKey: s for s in await setup_platform(sensor, vehicle)}
+
+    assert sensors[key].entity_category == EntityCategory.DIAGNOSTIC
+
+
+async def test_sensor_follows_coordinator_updates():
+    vehicle = Vehicle(VIN, full_api(), isAaos=False)
+    await vehicle.update()
+    sensors = {s.metaMapKey: s for s in await setup_platform(sensor, vehicle)}
+    entity = sensors["days_to_service"]
+    entity.async_write_ha_state = MagicMock()
+
+    vehicle.days_to_service = 89
+    entity._handle_coordinator_update()
+
+    assert entity.native_value == 89
+    entity.async_write_ha_state.assert_called_once()
 
 
 async def test_entity_attributes_from_meta_map():

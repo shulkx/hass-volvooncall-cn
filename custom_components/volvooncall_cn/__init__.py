@@ -601,7 +601,9 @@ class VolvoEntity(CoordinatorEntity):
         super().__init__(coordinator, context=idx)
         self.idx = idx
         self.metaMapKey = metaMapKey
-        self.entity_id = f"{platform}.{self.coordinator.data[self.idx].vin}_{metaMap[self.metaMapKey]['entity_id']}"
+        # Entity IDs must be lower case: Home Assistant rejects the upper-case VIN from 2027.2.
+        vin = self.coordinator.data[self.idx].vin.lower()
+        self.entity_id = f"{platform}.{vin}_{metaMap[self.metaMapKey]['entity_id']}"
 
     @property
     def icon(self):
